@@ -40,7 +40,7 @@ _OAUTH_TOKEN_URLS = [
 # Anthropic 429s token-endpoint requests whose UA starts with ``claude-code/`` (or Mozilla); the real CLI uses
 # bare axios there. Inference (build_anthropic_kwargs) still needs claude-code/.
 _OAUTH_TOKEN_USER_AGENT = "axios/1.7.9"
-_OAUTH_REDIRECT_URI = "https://console.anthropic.com/oauth/code/callback"
+_OAUTH_REDIRECT_URI = "https://platform.claude.com/oauth/code/callback"
 _OAUTH_SCOPES = "org:create_api_key user:profile user:inference"
 # Claude Code's macOS Keychain entry (generic password). Hermes reads it
 # (_read_claude_code_credentials_from_keychain) and, since #98334, mirrors the
@@ -778,7 +778,7 @@ def run_hermes_oauth_login_pure() -> Optional[dict[str, Any]]:
         "code": "true", "client_id": _OAUTH_CLIENT_ID, "response_type": "code", "redirect_uri": _OAUTH_REDIRECT_URI,
         "scope": _OAUTH_SCOPES, "code_challenge": challenge, "code_challenge_method": "S256", "state": oauth_state,
     }
-    auth_url = f"https://claude.ai/oauth/authorize?{urlencode(params)}"
+    auth_url = f"https://claude.com/cai/oauth/authorize?{urlencode(params)}"
     print("\n".join([
         "", "Authorize Hermes with your Claude Pro/Max subscription.", "",
         "╭─ Claude Pro/Max Authorization ────────────────────╮",
