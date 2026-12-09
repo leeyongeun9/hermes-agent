@@ -642,10 +642,29 @@ def _models_dev_pricing_entry(route: BillingRoute) -> Optional[PricingEntry]:
     )
 
 
+def _provider_profile_pricing_entry(model_name: str, provider: Optional[str]) -> Optional[PricingEntry]:
+    """The provider profile's own ``get_pricing_entry`` (a plugin route pricing itself), or None."""
+    name = (provider or "").strip()
+    if not name:
+        return None
+    try:
+        from providers import get_provider_profile
+
+        profile = get_provider_profile(name)
+        entry = profile.get_pricing_entry(model_name) if profile is not None else None
+    except Exception:  # health: allow BLE001 -- a broken plugin hook falls back to the built-in lookup; logged
+        logger.debug("provider profile pricing hook failed for %s", name, exc_info=True)
+        return None
+    return entry if isinstance(entry, PricingEntry) else None
+
+
 def get_pricing_entry(
     model_name: str, provider: Optional[str] = None, base_url: Optional[str] = None,
     api_key: Optional[str] = None,
 ) -> Optional[PricingEntry]:
+    profile_entry = _provider_profile_pricing_entry(model_name, provider)
+    if profile_entry is not None:
+        return profile_entry
     route = resolve_billing_route(model_name, provider=provider, base_url=base_url)
     if route.billing_mode == "subscription_included":
         return _INCLUDED_ENTRY

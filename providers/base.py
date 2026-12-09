@@ -467,6 +467,15 @@ class ProviderProfile:
         """Optional CostResult from canonical usage; distinguish estimates from invoices."""
         return None
 
+    def get_pricing_entry(self, model: str) -> Any | None:
+        """Optional ``PricingEntry`` for *model* on this route; None falls back to the built-in lookup.
+
+        A plugin provider that fronts a known upstream (a router, a relay) has no row in the bundled
+        price tables under its own name, so every consumer that needs rates rather than a finished
+        cost (prompt-cache keep-alive economics, ``has_known_pricing``) sees it as unpriced. Return
+        the upstream's entry here to price the route like the upstream it forwards to."""
+        return None
+
     def get_max_tokens(self, model: str | None) -> int | None:
         """Return the default max_tokens cap for *model*.
 
