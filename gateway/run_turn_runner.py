@@ -959,19 +959,21 @@ class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
                 res = _settled_result(fut, outcome)
                 # Text-lane receipt (#138133): a card failure lands here, and a failed fallback was silent too.
                 logger.log(logging.INFO if outcome == "sent" else logging.WARNING,
-                           "Exec approval text prompt send (success=%s, outcome=%s, message_id=%s, error=%s, request_id=%s, session=%s)",
+                           "Exec approval text prompt send (success=%s, outcome=%s, message_id=%s, error=%s, request_id=%s, session=%s, requested_chat=%s, requested_thread=%s)",
                            getattr(res, "success", None), outcome, getattr(res, "message_id", None), getattr(res, "error", None),
-                           approval_data.get("request_id"), ctx.session_key)
-                # No card to edit on the text path: the prompt has no buttons to drop and carries
-                # the /approve instructions, so the timeout notice is posted as a new message.
-                register_timeout_notice(self, approval_data, command=cmd, card_message_id=None)
-            if background and outcome not in ("sent", "ambiguous"):
-                # Nobody else can still show a background child's prompt: undelivered fails it closed.
+                           approval_data.get("request_id"), ctx.session_key, ctx._status_chat_id,
+                           (ctx._status_thread_metadata or {}).get("thread_id"))
+            if outcome not in ("sent", "ambiguous"):
+                # A definitive text failure has no further delivery lane. Raise in foreground
+                # too: _await_gateway_decision must drop the entry as notify_failed, not
+                # report a successful handoff and wait for an answer to an undelivered prompt.
                 raise RuntimeError("Approval notification was not delivered")
+            # Ambiguous sends stay armed: the prompt may have posted despite a lost ack.
+            # No card to edit on this lane; the timeout notice is a new message.
+            register_timeout_notice(self, approval_data, command=cmd, card_message_id=None)
         except Exception as e:
             logger.error("Failed to send approval request: %s", e)
-            if background:
-                raise
+            raise
 
     # ── run_sync phases ─────────────────────────────────────────────────────────────────────
 

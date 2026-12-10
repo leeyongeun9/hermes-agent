@@ -282,10 +282,11 @@ def _request_protected_instruction_approval(reasons: list[str], task_id: str = "
     display = f"<write to {targets}>"
     blocked = (
         f"BLOCKED: write to protected agent-instruction file(s) ({targets}) "
-        "{why} The user has NOT consented to this write. Do NOT retry it or "
+        "{why} No matching approval authorizes this write. Do NOT retry it or "
         "attempt the same edit via another path (terminal, execute_code, "
         "etc.).")
-    timed_out = blocked.format(why="approval prompt timed out without a user response. Silence is not consent.")
+    timed_out = blocked.format(why="approval wait timed out without receiving a matching decision. "
+                                  "This does not establish whether the user approved elsewhere. Silence is not consent.")
     denied = blocked.format(why="was denied by the user.")
 
     try:
