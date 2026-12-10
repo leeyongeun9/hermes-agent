@@ -109,6 +109,7 @@ class _Run:
     #: ``prompt_cache_clock.context_witness`` when armed: the prompt (session, generation, rewrites)
     #: and route the replay carries. A refresh is sent, and its reply folded into the clock, only
     #: while the session still matches it; a compaction or route switch meanwhile makes it stale.
+    replay_binding: Any = field(default=None, repr=False)
     witness: tuple = ()
     api_mode: str = "anthropic_messages"
     next_warm_at: float = 0.0
@@ -264,7 +265,7 @@ class PromptCacheWarmer:
         cached_tokens, uncached_tokens = self._prompt_split(response)
         if cached_tokens + uncached_tokens <= 0:
             return self._stop("prompt size unavailable")
-        client, refused = self._replay_client(api_kwargs)
+        client, refused = self._replay_client(api_kwargs, response=response)
         if refused is not None:
             return self._stop(refused)
         # Economics before the deep copy: an unpriced/cheap model never pays for the copy either. Nothing
@@ -283,6 +284,7 @@ class PromptCacheWarmer:
             deadline_at=window[0], is_current=self._currency(), api_mode=agent.api_mode,
             witness=context_witness(agent), billing=self._billing_snapshot(),
             idle_ok=human_paced(agent), budget=budget,
+            replay_binding=self._provider_binding(client, response),
             upstream=response_upstream(response),
             stable_prefix_tokens=_stable_prefix_tokens(api_kwargs, agent.api_mode),
         )
@@ -393,12 +395,21 @@ class PromptCacheWarmer:
         agent = self.agent
         return getattr(agent, "_anthropic_client" if agent.api_mode == "anthropic_messages" else "client", None)
 
-    def _replay_client(self, api_kwargs: dict[str, Any]) -> tuple[Any, Optional[str]]:
+    @staticmethod
+    def _provider_binding(client, response):
+        from agent.prompt_cache_replay import prompt_cache_replay_binding
+        return prompt_cache_replay_binding(response, client)
+
+    def _replay_client(self, api_kwargs: dict[str, Any], response=None) -> tuple[Any, Optional[str]]:
         agent = self.agent
         api_mode = agent.api_mode
         client = self._agent_client()
         if client is None:
             return None, "no provider client"
+        if callable(getattr(client, "replay_prompt_cache", None)):
+            if self._provider_binding(client, response) is None:
+                return None, "provider replay has no successful response binding"
+            return client, None
         if not replay_cap_honoured(client, api_kwargs, getattr(agent, "model", ""), api_mode):
             return None, "the client cannot bound the replay's output cap"
         return client, None
@@ -750,6 +761,10 @@ class PromptCacheWarmer:
         step (``_refresh_request_credentials``), then the agent's live client. A 401 that judged the key
         gets the loop's renewal of the credential that sent it, then at most one resend, admitted again
         like the first send. Only the client changes; the replayed request is the same bytes."""
+        if run.replay_binding is not None:
+            # Provider capability owns affinity and renewal. Never follow live-client
+            # replacement or retry this as an ordinary request after a failure.
+            return self._send_with(run, run.client)
         refresh = getattr(self.agent, "_refresh_request_credentials", None)
         if callable(refresh):
             refresh()
@@ -820,6 +835,12 @@ class PromptCacheWarmer:
         return callable(renew) and renew()
 
     def _send_with(self, run: _Run, client: Any) -> Any:
+        if run.replay_binding is not None:
+            kwargs = bounded_chat_replay(dict(run.api_kwargs), run.model)
+            kwargs.pop("timeout", None)
+            return self._with_aux_hooks(run, client, kwargs, lambda: client.replay_prompt_cache(
+                binding=run.replay_binding, request=kwargs, max_output_tokens=replay_output_cap(run.model),
+                timeout=WARM_REQUEST_TIMEOUT_S))
         with_options = getattr(client, "with_options", None)
         if callable(with_options):
             client = with_options(max_retries=0, timeout=WARM_REQUEST_TIMEOUT_S)

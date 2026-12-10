@@ -2871,6 +2871,7 @@ class _StreamingCall(StreamingWaitMonitor):
         return request_client.chat.completions.create(**stream_kwargs)
 
     def _chat_stream_created(self, raw_stream: Any) -> None:
+        self._provider_replay_stream = raw_stream
         response = self._attempt_stream_response = getattr(raw_stream, "response", None)
         self.agent._capture_rate_limits(response)
         self.agent._capture_credits(response)
@@ -3127,6 +3128,9 @@ class _StreamingCall(StreamingWaitMonitor):
             "length" if runaway else finish_reason, model_name, usage_obj, flush_pending=_flush_pending_stream_text,
             response_id=response_id, upstream_provider=upstream_provider, reasoning_details=reasoning_details,
             refusal_parts=refusal_parts)
+        if not runaway and finish_reason:
+            from agent.prompt_cache_replay import transfer_prompt_cache_replay
+            transfer_prompt_cache_replay(getattr(self, "_provider_replay_stream", None), response)
         carriers.apply(response)
         if runaway:
             # Cut, not finished: the length path ends the turn on this mark instead of continuing.
