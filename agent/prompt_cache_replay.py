@@ -7,6 +7,11 @@ client alone may interpret it. Unsupported/non-weakref objects fail closed.
 """
 import threading
 import weakref
+from types import SimpleNamespace
+
+
+class ReplayableResponse(SimpleNamespace):
+    """Host response namespace supporting weak sidecars without wire fields."""
 
 _lock = threading.RLock()
 _bindings = {}

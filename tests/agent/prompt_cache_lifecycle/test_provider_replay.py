@@ -62,3 +62,79 @@ def test_bound_replay_never_refreshes_live_credentials_or_retries():
         assert False
     client.replay_prompt_cache.assert_called_once()
     agent._refresh_request_credentials.assert_not_called()
+
+def test_host_assembled_response_supports_capability_lifetime():
+    from agent.chat_completion_helpers import _StreamingCall
+    from agent.prompt_cache_replay import bind_prompt_cache_replay, prompt_cache_replay_binding
+    call = _StreamingCall.__new__(_StreamingCall)
+    call.agent = NS()
+    response = call._finish_chat_stream(NS(), 'assistant', ['synthetic'], [], {},
+        'stop', 'claude-opus-5-5', None, flush_pending=lambda: None)
+    owner, binding = object(), object()
+    assert bind_prompt_cache_replay(response, owner, binding)
+    assert prompt_cache_replay_binding(response, owner) is binding
+
+def test_real_host_stream_assembly_to_warmer_and_response_gc(tmp_path, monkeypatch):
+    import gc
+    import weakref
+    from agent.prompt_cache_replay import bind_prompt_cache_replay, prompt_cache_replay_binding
+    from agent.prompt_cache_lifecycle import warmer as wm
+    from run_agent import AIAgent
+    import openai
+
+    binding = object()
+    class Client:
+        HERMES_SKIP_TRANSPORT_WRAP = True
+        def __init__(self):
+            self.chat = NS(completions=self)
+        def create(self, **kwargs):
+            owner = self
+            class Stream:
+                response = None
+                def __init__(self):
+                    self.it = iter([
+                        openai.types.chat.ChatCompletionChunk(id='synthetic',created=1,model='claude-opus-5-5',
+                            object='chat.completion.chunk',choices=[dict(index=0,delta=dict(role='assistant',content='done'),finish_reason=None)]),
+                        openai.types.chat.ChatCompletionChunk(id='synthetic',created=1,model='claude-opus-5-5',
+                            object='chat.completion.chunk',choices=[dict(index=0,delta={},finish_reason='stop')])])
+                def __iter__(self): return self
+                def __next__(self):
+                    try: return next(self.it)
+                    except StopIteration:
+                        bind_prompt_cache_replay(self, owner, binding)
+                        raise
+                def close(self): pass
+            return Stream()
+        def replay_prompt_cache(self, **kwargs):
+            assert kwargs['binding'] is binding
+            return 'warm'
+        def close(self): pass
+    client = Client()
+    monkeypatch.setenv('HERMES_HOME',str(tmp_path/'home'))
+    monkeypatch.setenv('HERMES_STREAM_RETRIES','0')
+    agent = AIAgent(api_key='synthetic',base_url='https://example.invalid/v1',provider='test-provider',
+        model='claude-opus-5-5',quiet_mode=True,skip_context_files=True,skip_memory=True)
+    agent.api_mode='chat_completions'
+    agent._interrupt_requested=False
+    agent._create_request_openai_client=lambda **kwargs: client
+    request=dict(model='claude-opus-5-5',messages=[dict(role='user',content='synthetic')],max_tokens=100)
+    response=agent._interruptible_streaming_api_call(request)
+    assert response.choices[0].message.content == 'done'
+    assert prompt_cache_replay_binding(response,client) is binding
+    warmer=PromptCacheWarmer(agent)
+    monkeypatch.setattr(warmer,'_refusal',lambda request: None)
+    monkeypatch.setattr(wm,'guaranteed_window',lambda agent: (9999999999,300))
+    monkeypatch.setattr(wm,'learned_window',lambda *a: ((9999999999,300),None))
+    monkeypatch.setattr(warmer,'_prompt_split',lambda response: (100000,0))
+    monkeypatch.setattr(warmer,'_decide',lambda *a,**kw: NS(action='warm'))
+    monkeypatch.setattr(warmer,'_arm',lambda run: setattr(warmer,'captured',run))
+    monkeypatch.setattr(warmer,'_billing_snapshot',dict)
+    assert warmer.start(request,response) is None
+    run=warmer.captured
+    assert run.client is client and run.replay_binding is binding
+    ref=weakref.ref(response)
+    del response
+    gc.collect()
+    assert ref() is None
+    monkeypatch.setattr(warmer,'_with_aux_hooks',lambda run,client,kwargs,call:call())
+    assert warmer._send(run) == 'warm'
