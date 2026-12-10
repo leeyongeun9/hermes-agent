@@ -1,7 +1,6 @@
 """Synthetic provider capability contracts, no sockets or accounts."""
 from types import SimpleNamespace as NS
 from unittest.mock import Mock
-import pytest
 from agent.prompt_cache_lifecycle.warmer import PromptCacheWarmer
 
 
@@ -33,3 +32,33 @@ def test_provider_without_response_binding_fails_closed():
     assert warmer._replay_client({}, response=object())[1] is not None
     assert warmer._replay_client({})[1] is not None
     client.replay_prompt_cache.assert_not_called()
+
+def test_stream_transfer_keeps_capability_out_of_serialization():
+    from agent.prompt_cache_replay import bind_prompt_cache_replay, transfer_prompt_cache_replay, prompt_cache_replay_binding
+    class Response:
+        def model_dump(self):
+            return dict(vars(self))
+    stream, response = Response(), Response()
+    owner, binding = object(), object()
+    assert bind_prompt_cache_replay(stream, owner, binding)
+    transfer_prompt_cache_replay(stream, response)
+    assert prompt_cache_replay_binding(response, owner) is binding
+    assert prompt_cache_replay_binding(response, object()) is None
+    assert response.model_dump() == {}
+
+
+def test_bound_replay_never_refreshes_live_credentials_or_retries():
+    client = NS(replay_prompt_cache=Mock(side_effect=ValueError('synthetic')))
+    agent = NS(_refresh_request_credentials=Mock())
+    warmer = PromptCacheWarmer(agent)
+    run = NS(client=client, replay_binding=object(), api_kwargs={'max_tokens':10},
+             model='claude-opus-5-5', api_mode='chat_completions')
+    warmer._with_aux_hooks = lambda run, client, kwargs, call: call()
+    try:
+        warmer._send(run)
+    except ValueError:
+        pass
+    else:
+        assert False
+    client.replay_prompt_cache.assert_called_once()
+    agent._refresh_request_credentials.assert_not_called()

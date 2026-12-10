@@ -33,6 +33,12 @@ def prompt_cache_replay_binding(response, owner):
         return item[2] if item and item[0]() is response and item[1] is owner else None
 
 
+def prompt_cache_replay_owner(response):
+    with _lock:
+        item = _bindings.get(id(response))
+        return item[1] if item and item[0]() is response else None
+
+
 def transfer_prompt_cache_replay(source, response):
     with _lock:
         item = _bindings.get(id(source))

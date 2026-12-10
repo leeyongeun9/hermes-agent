@@ -403,7 +403,8 @@ class PromptCacheWarmer:
     def _replay_client(self, api_kwargs: dict[str, Any], response=None) -> tuple[Any, Optional[str]]:
         agent = self.agent
         api_mode = agent.api_mode
-        client = self._agent_client()
+        from agent.prompt_cache_replay import prompt_cache_replay_owner
+        client = prompt_cache_replay_owner(response) or self._agent_client()
         if client is None:
             return None, "no provider client"
         if callable(getattr(client, "replay_prompt_cache", None)):
