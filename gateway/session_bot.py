@@ -877,7 +877,11 @@ async def _deliver(connection, params):
             holder = authority_persistence(authority).sessions.get_by_title('Bot Chat')
             ref, live, entry = await _target(authority, actor)
             pinned = params.get('session_id', entry.session_id)
-            if pinned != entry.session_id and not _moved_aside_by_this_door(authority, holder, pinned):
+            # A LOCAL Bot Chat's compression-exhaustion reset rotates its route to a fresh transcript
+            # but keeps the FIFO owner and the title on the reset row (``_reset_and_retarget_local``),
+            # so the producer still pins that row: the same chat, not a moved one.
+            if (pinned != entry.session_id and authority.logical_owner(pinned) != ref.session_id
+                    and not _moved_aside_by_this_door(authority, holder, pinned)):
                 raise AuthorityRefusal('admission_conflict')
             return await _admit(authority, actor, home, root, key, message, ref, live, entry, author=author,
                                 notification_category=category)
