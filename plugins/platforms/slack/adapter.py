@@ -669,6 +669,14 @@ _SLACK_PERMALINK_RE = re.compile(r"https?://[^\s/]+/(archives/[A-Za-z0-9]+/p\d+)
 _SLACK_INLINE_STYLE_RE = re.compile(r"([*_~])([^\n]+?)\1")
 _SLACK_HTML_ENTITY_RE = re.compile(r"&(amp|lt|gt);")
 _SLACK_HTML_ENTITIES = {"amp": "&", "lt": "<", "gt": ">"}
+#: Line-leading list marker. Flat ``text`` keeps whatever the client typed (``- ``, ``* ``,
+#: ``◦ `` with indentation, ``1) ``) while :func:`_extract_text_from_slack_blocks` always
+#: renders ``• `` / ``N. ``; dedupe compares without the marker on both sides.
+_SLACK_LIST_MARKER_RE = re.compile(r"^[ \t]*(?:[•◦▪▫‣\-*]|\d+[.)])[ \t]+", re.MULTILINE)
+#: ``label (scheme:label)`` — an autolink whose label is its own target. Slack autolinks phone
+#: numbers / e-mail addresses in flat ``text`` (``<tel:010-1234-5678|010-1234-5678>``) while the
+#: block keeps a plain ``text`` element, so the annotated form never matched the block rendering.
+_SLACK_SELF_LINK_RE = re.compile(r"([^\s()]+) \([a-zA-Z][a-zA-Z0-9+.\-]*:(?://)?([^\s()]+)\)")
 
 
 def _unescape_slack_entities(text: str) -> str:
@@ -701,10 +709,14 @@ def _normalize_slack_text_for_dedupe(text: str, bot_uid: str = "") -> str:
     canonical = _SLACK_DATE_RE.sub(_date, canonical)
     canonical = _SLACK_PERMALINK_RE.sub(r"\1", canonical)
     canonical = _SLACK_ENTITY_LABEL_RE.sub(r"<\1>", canonical)
+    canonical = _SLACK_SELF_LINK_RE.sub(
+        lambda m: m.group(1) if m.group(1) == m.group(2) else m.group(0), canonical)
     if bot_uid:
         canonical = canonical.replace(f"<@{bot_uid}>", "")
     canonical = _SLACK_FENCED_CODE_RE.sub(r"\1", canonical)
     canonical = _SLACK_INLINE_CODE_RE.sub(r"\1", canonical)
+    # Before inline styles: a ``* item`` marker would otherwise pair with a later ``*``.
+    canonical = _SLACK_LIST_MARKER_RE.sub("", canonical)
     while True:
         unstyled = _SLACK_INLINE_STYLE_RE.sub(r"\2", canonical)
         if unstyled == canonical:
